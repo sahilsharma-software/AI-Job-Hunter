@@ -1,0 +1,42 @@
+﻿# Environment variables and secrets
+.env
+.env.*
+!.env.example
+# Python virtual environments
+venv/
+.venv/
+env/
+# Python cache and compiled files
+__pycache__/
+*.py[cod]
+*$py.class
+# Testing and coverage
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+# Uploaded files and personal resumes
+uploads/
+backend/uploads/
+resumes/
+# Database files
+*.db
+*.sqlite
+*.sqlite3
+# Logs and temporary files
+*.log
+*.tmp
+# Secret certificates and private keys
+*.pem
+*.key
+*.p12
+*.pfx
+# Frontend dependencies and build output
+node_modules/
+dist/
+build/
+# Editor and operating system files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
