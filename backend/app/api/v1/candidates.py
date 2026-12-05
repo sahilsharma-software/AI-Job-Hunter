@@ -69,6 +69,28 @@ def create_candidate(
 
 
 @router.get(
+    "/me",
+    response_model=CandidateResponse,
+)
+def get_my_candidate(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    candidate = candidate_service.get_candidate_by_user_id(
+        db,
+        current_user.id,
+    )
+
+    if candidate is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Candidate profile not found.",
+        )
+
+    return candidate
+
+
+@router.get(
     "/{candidate_id}",
     response_model=CandidateResponse,
 )

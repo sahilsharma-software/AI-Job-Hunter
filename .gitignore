@@ -40,3 +40,9 @@ build/
 .idea/
 .DS_Store
 Thumbs.db
+# Frontend virtual environment
+frontend_env/
+**/frontend_env/
+
+# Streamlit secrets
+.streamlit/secrets.toml

@@ -194,3 +194,43 @@ def test_candidate_owner_can_read_and_update_own_profile(client):
 
     assert update_response.status_code == 200
     assert update_response.json()["full_name"] == "Updated Candidate"
+
+
+def test_authenticated_user_can_get_own_candidate_profile(client):
+    candidate_id, headers = create_candidate(
+        client,
+        "me.owner@example.com",
+        "me.candidate@example.com",
+    )
+
+    response = client.get(
+        "/api/v1/candidates/me",
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["id"] == candidate_id
+    assert response.json()["email"] == "me.candidate@example.com"
+
+
+def test_unauthenticated_current_candidate_read_rejected(client):
+    response = client.get("/api/v1/candidates/me")
+
+    assert response.status_code == 401
+
+
+def test_current_candidate_returns_404_when_profile_missing(client):
+    headers = register_and_login(
+        client,
+        "no.profile@example.com",
+    )
+
+    response = client.get(
+        "/api/v1/candidates/me",
+        headers=headers,
+    )
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Candidate profile not found."
+
+
