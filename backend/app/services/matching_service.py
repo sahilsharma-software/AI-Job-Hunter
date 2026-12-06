@@ -352,8 +352,6 @@ def get_candidate_job_matches(
 
         match_result = calculate_job_match(candidate, job)
 
-        if match_result["match_score"] < settings.minimum_match_score:
-            continue
 
         source_allowed = is_job_source_allowed(
             job.source,
@@ -365,6 +363,16 @@ def get_candidate_job_matches(
             quality_result["rejection_reasons"]
         )
 
+        meets_minimum_match_score = (
+            match_result["match_score"] >= settings.minimum_match_score
+        )
+
+        if not meets_minimum_match_score:
+            warnings.append(
+                f"Match score ({match_result['match_score']}%) is below "
+                f"your minimum required score ({settings.minimum_match_score}%)."
+            )
+
         if not source_allowed:
             warnings.append(
                 f"Job source '{job.source}' is not approved "
@@ -375,11 +383,11 @@ def get_candidate_job_matches(
             rejection_reasons.append(
                 "Candidate does not meet the job experience requirement."
             )
-
         application_eligible = (
             quality_result["is_eligible_for_application"]
             and source_allowed
             and match_result["meets_experience_requirement"]
+            and meets_minimum_match_score
         )
 
         effective_status = quality_status
@@ -389,6 +397,11 @@ def get_candidate_job_matches(
             and not match_result["meets_experience_requirement"]
         ):
             effective_status = "REJECTED"
+        elif (
+            quality_status == "ELIGIBLE"
+            and not meets_minimum_match_score
+        ):
+            effective_status = "REVIEW_REQUIRED"
 
         matched_jobs.append({
             "job_id": job.id,

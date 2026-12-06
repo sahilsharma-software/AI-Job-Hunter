@@ -346,6 +346,59 @@ def test_eligible_job_appears_in_matching_results(
     assert matched_job["rejection_reasons"] == []
 
 
+def test_below_minimum_match_score_job_remains_visible_but_not_eligible(
+    client,
+    db_session
+):
+    candidate = Candidate(
+        full_name="Below Threshold Candidate",
+        education="B.Tech",
+        graduation_year=2027,
+        skills=["Python", "FastAPI"],
+        preferred_roles=["Python Backend Developer"],
+        preferred_locations=["Bangalore"],
+        experience_years=0
+    )
+    db_session.add(candidate)
+    db_session.commit()
+    db_session.refresh(candidate)
+    settings = AgentSettings(
+        candidate_id=candidate.id,
+        daily_application_limit=10,
+        minimum_match_score=75,
+        allowed_job_sources=["manual"]
+    )
+    db_session.add(settings)
+    job = Job(
+        company="Threshold Test Technologies",
+        title="Python Backend Developer",
+        location="Bangalore",
+        description="Python Backend Developer. Freshers can apply.",
+        job_url="https://example.com/below-threshold-job",
+        source="manual",
+        source_job_id="below-threshold-001",
+        min_experience=0,
+        max_experience=2,
+        is_active=True,
+        required_skills=["Python", "PostgreSQL", "Docker", "AWS"]
+    )
+    db_session.add(job)
+    db_session.commit()
+    result, error = get_candidate_job_matches(
+        db_session,
+        candidate.id
+    )
+    assert error is None
+    assert len(result["matched_jobs"]) == 1
+    matched_job = result["matched_jobs"][0]
+    assert matched_job["match_score"] < 75
+    assert matched_job["eligibility_status"] == "REVIEW_REQUIRED"
+    assert matched_job["source_allowed"] is True
+    assert matched_job["is_eligible_for_application"] is False
+    assert any(
+        "minimum required score" in warning.lower()
+        for warning in matched_job["warnings"]
+    )
 def test_review_required_job_appears_in_matching_results(
     client,
     db_session
