@@ -23,7 +23,9 @@ st.title("AI Job Hunter Dashboard")
 st.caption("Your personal job discovery and application workspace")
 
 
+# --------------------------------------------------
 # AUTHENTICATION CHECK
+# --------------------------------------------------
 
 token = st.session_state.get("token")
 
@@ -32,14 +34,22 @@ if not token:
     st.stop()
 
 
+# --------------------------------------------------
 # LOAD CANDIDATE PROFILE
+# --------------------------------------------------
 
 try:
     candidate = get_my_candidate(token)
 
 except APIError as exc:
 
-    if str(exc).startswith("404:"):
+    if exc.status_code == 401:
+        st.session_state.token = None
+        st.session_state.user = None
+        st.warning("Your session has expired. Please log in again.")
+        st.stop()
+
+    elif exc.status_code == 404:
 
         st.warning("Your candidate profile has not been created yet.")
 
@@ -148,10 +158,18 @@ except APIError as exc:
                     create_candidate(token, candidate_data)
 
                     st.success("Candidate profile created successfully!")
-
                     st.rerun()
 
                 except APIError as create_error:
+
+                    if create_error.status_code == 401:
+                        st.session_state.token = None
+                        st.session_state.user = None
+                        st.warning(
+                            "Your session has expired. Please log in again."
+                        )
+                        st.stop()
+
                     st.error(
                         f"Unable to create candidate profile: {create_error}"
                     )
@@ -166,7 +184,9 @@ except APIError as exc:
 candidate_id = candidate["id"]
 
 
+# --------------------------------------------------
 # CANDIDATE OVERVIEW
+# --------------------------------------------------
 
 st.subheader("Candidate Overview")
 
@@ -179,21 +199,27 @@ with col2:
     st.metric("Graduation Year", candidate["graduation_year"])
 
 with col3:
-    st.metric("Experience", f'{candidate["experience_years"]} years')
+    st.metric(
+        "Experience",
+        f'{candidate["experience_years"]} years',
+    )
 
-
-st.write(f'**Education:** {candidate["education"]}')
-st.write(f'**University:** {candidate["university"] or "Not specified"}')
-st.write(f'**CGPA:** {candidate["cgpa"] or "Not specified"}')
+st.write(f'**Education:** {candidate.get("education") or "Not specified"}')
+st.write(f'**University:** {candidate.get("university") or "Not specified"}')
+st.write(f'**CGPA:** {candidate.get("cgpa") or "Not specified"}')
 
 st.write("**Skills**")
-st.write(", ".join(candidate["skills"]) or "No skills added")
+
+skills = candidate.get("skills") or []
+st.write(", ".join(skills) if skills else "No skills added")
 
 
 st.divider()
 
 
+# --------------------------------------------------
 # RECENT JOBS
+# --------------------------------------------------
 
 st.subheader("Recent Jobs")
 
@@ -201,6 +227,7 @@ try:
     jobs = get_jobs(limit=5)
 
     if jobs:
+
         for job in jobs:
 
             with st.container(border=True):
@@ -211,12 +238,21 @@ try:
                 location = job.get("location") or "Location not specified"
                 st.caption(location)
 
-                skills = job.get("required_skills") or []
+                required_skills = job.get("required_skills") or []
 
-                if skills:
-                    st.write("Required skills:", ", ".join(skills))
+                if required_skills:
+                    st.write(
+                        "Required skills:",
+                        ", ".join(required_skills),
+                    )
 
-                st.link_button("View Job", job["job_url"])
+                job_url = job.get("job_url")
+
+                if job_url:
+                    st.link_button("View Job", job_url)
+
+                else:
+                    st.caption("External job link not available.")
 
     else:
         st.info("No jobs are currently available.")
@@ -228,7 +264,9 @@ except APIError as exc:
 st.divider()
 
 
+# --------------------------------------------------
 # AGENT SETTINGS
+# --------------------------------------------------
 
 st.subheader("AI Agent Settings")
 
@@ -257,17 +295,19 @@ try:
             "Enabled" if settings["auto_submit_enabled"] else "Disabled",
         )
 
-    st.caption(
-        "Final application submission remains under your control."
+    st.info(
+        "Safety: AI Job Hunter never clicks the final application "
+        "submission button. You remain in control of every submission."
     )
 
 except APIError as exc:
 
-    if str(exc).startswith("404:"):
+    if exc.status_code == 404:
         st.info(
             "Agent settings are not configured yet. "
             "Configure them to activate personalized job matching."
         )
+
     else:
         st.error(f"Unable to load agent settings: {exc}")
 
@@ -275,7 +315,9 @@ except APIError as exc:
 st.divider()
 
 
+# --------------------------------------------------
 # JOB MATCHING
+# --------------------------------------------------
 
 st.subheader("AI Job Matching")
 
@@ -288,70 +330,94 @@ else:
     try:
         matching = get_matching(token, candidate_id)
 
-        summary = matching["quality_summary"]
+        summary = matching.get("quality_summary") or {}
 
         metric1, metric2, metric3 = st.columns(3)
 
         with metric1:
-            st.metric("Eligible Jobs", summary["ELIGIBLE"])
+            st.metric(
+                "Eligible Jobs",
+                summary.get("ELIGIBLE", 0),
+            )
 
         with metric2:
-            st.metric("Review Required", summary["REVIEW_REQUIRED"])
+            st.metric(
+                "Review Required",
+                summary.get("REVIEW_REQUIRED", 0),
+            )
 
         with metric3:
-            st.metric("Rejected Jobs", summary["REJECTED"])
+            st.metric(
+                "Rejected Jobs",
+                summary.get("REJECTED", 0),
+            )
 
         st.caption(
-            f'{matching["total_jobs_evaluated"]} jobs evaluated '
+            f'{matching.get("total_jobs_evaluated", 0)} jobs evaluated '
             "against your candidate profile."
         )
 
-        for job in matching["matched_jobs"][:10]:
+        matched_jobs = matching.get("matched_jobs") or []
 
-            with st.container(border=True):
+        if matched_jobs:
 
-                st.markdown(
-                    f'**{job["title"]} — {job["company"]}**'
-                )
+            for job in matched_jobs[:10]:
 
-                st.metric(
-                    "Match Score",
-                    f'{job["match_score"]:.1f}%',
-                )
+                with st.container(border=True):
 
-                st.write(
-                    f'**Eligibility:** {job["eligibility_status"]}'
-                )
+                    st.markdown(
+                        f'**{job["title"]} — {job["company"]}**'
+                    )
 
-                st.write(
-                    f'**Application Eligible:** '
-                    f'{"Yes" if job["is_eligible_for_application"] else "No"}'
-                )
+                    st.metric(
+                        "Match Score",
+                        f'{job["match_score"]:.1f}%',
+                    )
 
-                if job["matched_skills"]:
                     st.write(
-                        "**Matched Skills:** "
-                        + ", ".join(job["matched_skills"])
+                        f'**Eligibility:** {job["eligibility_status"]}'
                     )
 
-                if job["missing_skills"]:
                     st.write(
-                        "**Missing Skills:** "
-                        + ", ".join(job["missing_skills"])
+                        f'**Application Eligible:** '
+                        f'{"Yes" if job["is_eligible_for_application"] else "No"}'
                     )
 
-                if job["warnings"]:
-                    st.warning(
-                        "Warnings: " + "; ".join(job["warnings"])
-                    )
+                    matched_skills = job.get("matched_skills") or []
+                    missing_skills = job.get("missing_skills") or []
+                    warnings = job.get("warnings") or []
+                    rejection_reasons = job.get("rejection_reasons") or []
 
-                if job["rejection_reasons"]:
-                    st.error(
-                        "Rejection reasons: "
-                        + "; ".join(job["rejection_reasons"])
-                    )
+                    if matched_skills:
+                        st.write(
+                            "**Matched Skills:** "
+                            + ", ".join(matched_skills)
+                        )
 
-                st.link_button("Open Job", job["job_url"])
+                    if missing_skills:
+                        st.write(
+                            "**Missing Skills:** "
+                            + ", ".join(missing_skills)
+                        )
+
+                    if warnings:
+                        st.warning(
+                            "Warnings: " + "; ".join(warnings)
+                        )
+
+                    if rejection_reasons:
+                        st.error(
+                            "Rejection reasons: "
+                            + "; ".join(rejection_reasons)
+                        )
+
+                    job_url = job.get("job_url")
+
+                    if job_url:
+                        st.link_button("Open Job", job_url)
+
+        else:
+            st.info("No matching jobs are currently available.")
 
     except APIError as exc:
         st.error(f"Unable to load job matches: {exc}")
@@ -360,7 +426,9 @@ else:
 st.divider()
 
 
+# --------------------------------------------------
 # APPLICATION TRACKING
+# --------------------------------------------------
 
 st.subheader("Application Tracking")
 
@@ -412,8 +480,15 @@ try:
 
                 st.write(
                     f'Resume Type: '
-                    f'{application["resume_type"] or "Not selected"}'
+                    f'{application.get("resume_type") or "Not selected"}'
                 )
+
+                resume_version_id = application.get("resume_version_id")
+
+                if resume_version_id:
+                    st.caption(
+                        f"Selected Resume Version ID: {resume_version_id}"
+                    )
 
     else:
         st.info("You have not created any applications yet.")

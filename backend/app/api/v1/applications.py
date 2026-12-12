@@ -1,4 +1,3 @@
-
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
@@ -9,6 +8,7 @@ from app.models.user import User
 from app.schemas.application import (
     ApplicationCreate,
     ApplicationResponse,
+    ApplicationResumeUpdate,
     ApplicationStatusUpdate,
     ApplicationStatusHistoryResponse,
     SubmissionConfirmation,
@@ -17,6 +17,7 @@ from app.schemas.application import (
 from app.services.application_service import (
     create_application,
     get_candidate_applications,
+    update_application_resume,
     update_application_status,
     get_application_history,
     approve_application,
@@ -55,10 +56,13 @@ def raise_application_error(error: ValueError):
         "Agent settings not found",
         "Candidate does not meet the job experience requirement",
         "Job match score is below the candidate's minimum match score",
+        "Resume can only be changed for SAVED or PENDING_APPROVAL applications",
+        "Selected resume version is already assigned to this application",
     }
 
     if (
         message in conflict_messages
+        or message.startswith("Invalid status transition:")
         or message.startswith("Job quality check failed:")
         or message.startswith("Job source '")
         or message.startswith("Daily application approval limit reached:")
@@ -71,9 +75,11 @@ def raise_application_error(error: ValueError):
     if message in {
         "Backend resume is not available",
         "AI resume is not available",
+        "Choose either a resume version or a legacy resume type, not both",
+        "Resume version not found or does not belong to this candidate",
     }:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=message,
         )
 
@@ -116,6 +122,27 @@ def get_candidate_applications_endpoint(
         return get_candidate_applications(
             db,
             candidate_id,
+            current_user.id,
+        )
+    except ValueError as error:
+        raise_application_error(error)
+
+
+@router.patch(
+    "/{application_id}/resume",
+    response_model=ApplicationResponse,
+)
+def update_application_resume_endpoint(
+    application_id: int,
+    update_data: ApplicationResumeUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    try:
+        return update_application_resume(
+            db,
+            application_id,
+            update_data.resume_version_id,
             current_user.id,
         )
     except ValueError as error:

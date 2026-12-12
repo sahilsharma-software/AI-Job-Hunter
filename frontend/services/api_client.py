@@ -6,7 +6,9 @@ BASE_URL = "http://127.0.0.1:8000/api/v1"
 
 
 class APIError(Exception):
-    pass
+    def __init__(self, message: str, status_code: int | None = None):
+        super().__init__(message)
+        self.status_code = status_code
 
 
 def request(method, endpoint, token=None, **kwargs):
@@ -26,11 +28,15 @@ def request(method, endpoint, token=None, **kwargs):
 
         if response.is_error:
             try:
-                detail = response.json().get("detail", response.text)
-            except ValueError:
+                error_data = response.json()
+                detail = error_data.get("detail", response.text)
+            except (ValueError, AttributeError):
                 detail = response.text
 
-            raise APIError(f"{response.status_code}: {detail}")
+            raise APIError(
+                message=f"{response.status_code}: {detail}",
+                status_code=response.status_code,
+            )
 
         if response.status_code == 204:
             return None
@@ -216,4 +222,124 @@ def get_application_history(token, application_id):
         "GET",
         f"/applications/{application_id}/history",
         token=token,
+    )
+
+
+# RESUME MANAGEMENT
+
+def upload_candidate_resume(token, candidate_id, resume_type, uploaded_file):
+    return request(
+        "POST",
+        f"/resumes/{candidate_id}/{resume_type}",
+        token=token,
+        files={
+            "file": (
+                uploaded_file.name,
+                uploaded_file.getvalue(),
+                uploaded_file.type or "application/pdf",
+            )
+        },
+    )
+
+
+def get_resume_recommendation(token, candidate_id, job_id):
+    return request(
+        "GET",
+        f"/resume-selection/{candidate_id}/{job_id}",
+        token=token,
+    )
+
+
+# RESUME LIBRARY
+
+def get_resume_library(token, candidate_id, include_archived=False):
+    return request(
+        "GET",
+        f"/resumes/library/{candidate_id}",
+        token=token,
+        params={"include_archived": include_archived},
+    )
+
+
+def create_library_resume(
+    token,
+    candidate_id,
+    name,
+    category,
+    uploaded_file,
+):
+    return request(
+        "POST",
+        f"/resumes/library/{candidate_id}",
+        token=token,
+        data={
+            "name": name,
+            "category": category,
+        },
+        files={
+            "file": (
+                uploaded_file.name,
+                uploaded_file.getvalue(),
+                uploaded_file.type or "application/pdf",
+            )
+        },
+    )
+
+
+def update_library_resume(
+    token,
+    candidate_id,
+    resume_id,
+    update_data,
+):
+    return request(
+        "PATCH",
+        f"/resumes/library/{candidate_id}/{resume_id}",
+        token=token,
+        json=update_data,
+    )
+
+
+def get_resume_versions(token, candidate_id, resume_id):
+    return request(
+        "GET",
+        f"/resumes/library/{candidate_id}/{resume_id}/versions",
+        token=token,
+    )
+
+
+def add_resume_version(
+    token,
+    candidate_id,
+    resume_id,
+    uploaded_file,
+):
+    return request(
+        "POST",
+        f"/resumes/library/{candidate_id}/{resume_id}/versions",
+        token=token,
+        files={
+            "file": (
+                uploaded_file.name,
+                uploaded_file.getvalue(),
+                uploaded_file.type or "application/pdf",
+            )
+        },
+    )
+
+
+# APPLICATION RESUME UPDATE
+
+def update_application_resume(
+    token,
+    application_id,
+    resume_version_id,
+):
+    return request(
+        "PATCH",
+        f"/applications/{application_id}/resume",
+        token=token,
+        json={
+            "resume_version_id": resume_version_id,
+        },
     )

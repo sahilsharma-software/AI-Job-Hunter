@@ -3,10 +3,11 @@ import re
 from pathlib import Path
 
 import pymupdf
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.models.candidate import Candidate
 from app.models.job import Job
+from app.models.resume import Resume
 
 
 BACKEND_ROOT = Path(__file__).resolve().parents[2]
@@ -280,6 +281,123 @@ def select_best_resume(
         raise LookupError("Job not found.")
 
     required_skills = _get_job_requirements(job)
+
+    # Use the scalable Resume Library when active library entries exist.
+    library_resumes = (
+        db.query(Resume)
+        .options(selectinload(Resume.versions))
+        .filter(
+            Resume.candidate_id == candidate_id,
+            Resume.is_archived.is_(False),
+        )
+        .all()
+    )
+    if library_resumes:
+        resume_options = []
+        for resume in library_resumes:
+            current_versions = [
+                version for version in resume.versions
+                if version.is_current
+            ]
+            current_version = (
+                max(current_versions, key=lambda item: item.version_number)
+                if current_versions else None
+            )
+            if current_version is None:
+                result = {
+                    "available": False,
+                    "score": None,
+                    "matched_skills": [],
+                    "missing_skills": required_skills.copy(),
+                    "error": "This resume has no current version.",
+                }
+            else:
+                result = _evaluate_resume(
+                    current_version.file_path,
+                    required_skills,
+                )
+            resume_options.append({
+                "resume_id": resume.id,
+                "version_id": current_version.id if current_version else None,
+                "name": resume.name,
+                "category": resume.category,
+                "version_number": (
+                    current_version.version_number if current_version else None
+                ),
+                **result,
+            })
+        ranked_options = sorted(
+            [
+                option for option in resume_options
+                if option["available"] and option["score"] is not None
+            ],
+            key=lambda option: option["score"],
+            reverse=True,
+        )
+        recommendation = "REVIEW_REQUIRED"
+        recommended_resume_id = None
+        recommended_version_id = None
+        if not required_skills:
+            reason = (
+                "No identifiable job skills were found. "
+                "Manual review is required."
+            )
+        elif not ranked_options:
+            reason = (
+                "No current library resume is available or readable. "
+                "Upload a valid resume version before selection."
+            )
+        elif ranked_options[0]["score"] <= 0:
+            reason = (
+                "No library resume matches the identified job skills. "
+                "Manual review is required."
+            )
+        elif (
+            len(ranked_options) > 1
+            and ranked_options[0]["score"] - ranked_options[1]["score"]
+            <= MAX_SCORE_DIFFERENCE
+        ):
+            reason = (
+                "Resume scores are too close. "
+                "Please review the options and choose manually."
+            )
+        else:
+            best_option = ranked_options[0]
+            recommendation = f"resume:{best_option['resume_id']}"
+            recommended_resume_id = best_option["resume_id"]
+            recommended_version_id = best_option["version_id"]
+            reason = (
+                f"{best_option['name']} (version "
+                f"{best_option['version_number']}) has a clearly higher "
+                "job-skill match score."
+            )
+        # Keep the legacy response fields for older frontend clients.
+        backend_result = _evaluate_resume(
+            candidate.backend_resume_path,
+            required_skills,
+        )
+        ai_result = _evaluate_resume(
+            candidate.ai_resume_path,
+            required_skills,
+        )
+        return {
+            "candidate_id": candidate_id,
+            "job_id": job_id,
+            "required_skills": required_skills,
+            "recommendation": recommendation,
+            "selection_status": (
+                "RECOMMENDED"
+                if recommended_version_id is not None
+                else "REVIEW_REQUIRED"
+            ),
+            "reason": reason,
+            "backend_resume": backend_result,
+            "ai_resume": ai_result,
+            "resume_options": resume_options,
+            "recommended_resume_id": recommended_resume_id,
+            "recommended_version_id": recommended_version_id,
+        }
+
 
     backend_result = _evaluate_resume(
         candidate.backend_resume_path,

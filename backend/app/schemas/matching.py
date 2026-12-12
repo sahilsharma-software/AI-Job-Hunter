@@ -1,4 +1,3 @@
-
 from pydantic import BaseModel, Field
 
 
@@ -33,6 +32,9 @@ class JobMatchItem(BaseModel):
 
     rejection_reasons: list[str]
     warnings: list[str]
+
+    possible_duplicate: bool = False
+    duplicate_job_ids: list[int] = Field(default_factory=list)
 
 
 class QualitySummary(BaseModel):

@@ -1,4 +1,3 @@
-
 from datetime import datetime
 from typing import Literal
 
@@ -26,7 +25,12 @@ class ApplicationCreate(BaseModel):
     candidate_id: int = Field(gt=0)
     job_id: int = Field(gt=0)
     resume_type: Literal["backend", "ai"] | None = None
+    resume_version_id: int | None = Field(default=None, gt=0)
     notes: str | None = Field(default=None, max_length=2000)
+
+
+class ApplicationResumeUpdate(BaseModel):
+    resume_version_id: int = Field(gt=0)
 
 
 class ApplicationStatusUpdate(BaseModel):
@@ -52,6 +56,7 @@ class ApplicationResponse(BaseModel):
     approval_status: ApprovalStatus
     approved_at: datetime | None
     resume_type: str | None
+    resume_version_id: int | None
     external_application_id: str | None
     applied_at: datetime | None
     notes: str | None

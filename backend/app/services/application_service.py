@@ -11,6 +11,7 @@ from app.models.job import Job
 from app.models.application import Application
 from app.models.application_history import ApplicationStatusHistory
 from app.models.agent_settings import AgentSettings
+from app.models.resume import Resume, ResumeVersion
 
 from app.services.matching_service import (
     validate_application_eligibility,
@@ -142,21 +143,17 @@ def create_application(
         application_data.candidate_id,
         user_id,
     )
-
     job = (
         db.query(Job)
         .filter(Job.id == application_data.job_id)
         .first()
     )
-
     if not job:
         raise ValueError("Job not found")
-
     if not job.is_active:
         raise ValueError(
             "Cannot save an application for an inactive job"
         )
-
     existing = (
         db.query(Application)
         .filter(
@@ -165,48 +162,87 @@ def create_application(
         )
         .first()
     )
-
     if existing:
         raise ValueError(
             "Application already exists for this job"
         )
-
-    # Respect the user's explicit resume selection.
-    # Automatic selection runs only when resume_type is not provided.
     selected_resume_type = application_data.resume_type
-
-    if selected_resume_type is None:
+    selected_resume_version_id = application_data.resume_version_id
+    if selected_resume_version_id is not None:
+        if selected_resume_type is not None:
+            raise ValueError(
+                "Choose either a resume version or a legacy resume type, not both"
+            )
+        selected_version = (
+            db.query(ResumeVersion)
+            .join(Resume, Resume.id == ResumeVersion.resume_id)
+            .filter(
+                ResumeVersion.id == selected_resume_version_id,
+                Resume.candidate_id == candidate.id,
+                Resume.is_archived.is_(False),
+            )
+            .first()
+        )
+        if selected_version is None:
+            raise ValueError(
+                "Resume version not found or does not belong to this candidate"
+            )
+        if selected_version.resume.category.lower() in {"backend", "ai"}:
+            selected_resume_type = selected_version.resume.category.lower()
+    elif selected_resume_type is None:
         selection = select_best_resume(
             db=db,
             candidate_id=candidate.id,
             job_id=job.id,
             user_id=user_id,
         )
-
-        if selection["recommendation"] in {"backend", "ai"}:
+        recommended_version_id = selection.get(
+            "recommended_version_id"
+        )
+        if recommended_version_id is not None:
+            selected_version = (
+                db.query(ResumeVersion)
+                .join(Resume, Resume.id == ResumeVersion.resume_id)
+                .filter(
+                    ResumeVersion.id == recommended_version_id,
+                    Resume.candidate_id == candidate.id,
+                    Resume.is_archived.is_(False),
+                )
+                .first()
+            )
+            if selected_version is not None:
+                selected_resume_version_id = selected_version.id
+                if selected_version.resume.category.lower() in {
+                    "backend",
+                    "ai",
+                }:
+                    selected_resume_type = (
+                        selected_version.resume.category.lower()
+                    )
+        elif selection["recommendation"] in {"backend", "ai"}:
+            # Backward compatibility when no Resume Library entries exist.
             selected_resume_type = selection["recommendation"]
-
-    if selected_resume_type == "backend":
-        if not getattr(candidate, "backend_resume_path", None):
-            raise ValueError("Backend resume is not available")
-
-    elif selected_resume_type == "ai":
-        if not getattr(candidate, "ai_resume_path", None):
-            raise ValueError("AI resume is not available")
-
+    # Legacy paths are required only for legacy resume selections.
+    # A selected Resume Library version has its own managed file path.
+    if selected_resume_version_id is None:
+        if selected_resume_type == "backend":
+            if not getattr(candidate, "backend_resume_path", None):
+                raise ValueError("Backend resume is not available")
+        elif selected_resume_type == "ai":
+            if not getattr(candidate, "ai_resume_path", None):
+                raise ValueError("AI resume is not available")
     application = Application(
         candidate_id=candidate.id,
         job_id=job.id,
         resume_type=selected_resume_type,
+        resume_version_id=selected_resume_version_id,
         notes=application_data.notes,
         status="SAVED",
         approval_status="NOT_REQUESTED",
     )
-
     try:
         db.add(application)
         db.flush()
-
         add_status_history(
             db,
             application.id,
@@ -214,22 +250,17 @@ def create_application(
             "SAVED",
             "Application created",
         )
-
         db.commit()
         db.refresh(application)
-
         return application
-
     except IntegrityError:
         db.rollback()
         raise ValueError(
             "Application already exists for this job"
         )
-
     except Exception:
         db.rollback()
         raise
-
 
 def get_candidate_applications(
     db: Session,
@@ -245,6 +276,101 @@ def get_candidate_applications(
         .all()
     )
 
+def update_application_resume(
+    db: Session,
+    application_id: int,
+    resume_version_id: int,
+    user_id: int,
+):
+    """
+    Change the exact Resume Library version selected for an application.
+
+    Only SAVED and PENDING_APPROVAL applications can be changed.
+    Changing a pending application resets its approval request.
+    Every change is recorded in application status history.
+    """
+
+    application = _get_owned_application(
+        db,
+        application_id,
+        user_id,
+    )
+
+    if application.status not in {"SAVED", "PENDING_APPROVAL"}:
+        raise ValueError(
+            "Resume can only be changed for SAVED or "
+            "PENDING_APPROVAL applications"
+        )
+
+    selected_version = (
+        db.query(ResumeVersion)
+        .join(
+            Resume,
+            Resume.id == ResumeVersion.resume_id,
+        )
+        .filter(
+            ResumeVersion.id == resume_version_id,
+            Resume.candidate_id == application.candidate_id,
+            Resume.is_archived.is_(False),
+        )
+        .first()
+    )
+
+    if selected_version is None:
+        raise ValueError(
+            "Resume version not found or does not belong to this candidate"
+        )
+
+    old_version_id = application.resume_version_id
+    old_status = application.status
+
+    if old_version_id == selected_version.id:
+        raise ValueError(
+            "Selected resume version is already assigned to this application"
+        )
+
+    category = selected_version.resume.category
+    selected_resume_type = (
+        category.lower()
+        if category and category.lower() in {"backend", "ai"}
+        else None
+    )
+
+    try:
+        application.resume_version_id = selected_version.id
+        application.resume_type = selected_resume_type
+
+        # A changed resume invalidates any outstanding approval request.
+        application.status = "SAVED"
+        application.approval_status = "NOT_REQUESTED"
+        application.approved_at = None
+
+        remarks = (
+            f"Application resume changed from version ID "
+            f"{old_version_id if old_version_id is not None else 'None'} "
+            f"to version ID {selected_version.id}. "
+            f"Resume entry ID: {selected_version.resume_id}. "
+            f"Previous application status: {old_status}. "
+            f"Approval reset; manual review is required before "
+            f"requesting approval again."
+        )
+
+        add_status_history(
+            db,
+            application.id,
+            old_status,
+            "SAVED",
+            remarks,
+        )
+
+        db.commit()
+        db.refresh(application)
+
+        return application
+
+    except Exception:
+        db.rollback()
+        raise
 
 def update_application_status(
     db: Session,

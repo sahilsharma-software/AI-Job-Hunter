@@ -45,4 +45,9 @@ frontend_env/
 **/frontend_env/
 
 # Streamlit secrets
-.streamlit/secrets.toml
+.streamlit/secrets.toml# Temporary code backups
+*.bak
+*.backup
+*-backup
+# Database and project backups
+backups/

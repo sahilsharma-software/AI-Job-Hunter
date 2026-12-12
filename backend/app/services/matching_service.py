@@ -1,5 +1,6 @@
 
 import re
+from collections import defaultdict
 
 from sqlalchemy.orm import Session
 
@@ -16,6 +17,69 @@ def normalize_text(value: str) -> str:
         " ",
         (value or "").lower()
     ).strip()
+
+
+def normalize_company(value: str) -> str:
+    normalized = normalize_text(value)
+
+    suffixes = {
+        "inc", "incorporated", "llc", "ltd",
+        "limited", "private", "pvt", "corporation", "corp"
+    }
+
+    words = [
+        word for word in normalized.split()
+        if word not in suffixes
+    ]
+
+    return " ".join(words)
+
+
+def normalize_title(value: str) -> str:
+    return normalize_text(value)
+
+
+def normalize_location(value: str | None) -> str:
+    return normalize_text(value or "")
+
+
+def find_possible_duplicate_groups(jobs):
+    """
+    Identify possible duplicate listings without deleting or merging jobs.
+
+    A group is formed only when company, normalized title and location
+    all match. Missing locations are not treated as equivalent.
+    """
+
+    groups = defaultdict(list)
+
+    for job in jobs:
+        company = normalize_company(job.company or "")
+        title = normalize_title(job.title or "")
+        location = normalize_location(job.location)
+
+        if not company or not title or not location:
+            continue
+
+        key = (company, title, location)
+        groups[key].append(job.id)
+
+    duplicate_ids_by_job = {}
+
+    for job_ids in groups.values():
+        if len(job_ids) < 2:
+            continue
+
+        sorted_ids = sorted(job_ids)
+
+        for job_id in sorted_ids:
+            duplicate_ids_by_job[job_id] = [
+                other_id
+                for other_id in sorted_ids
+                if other_id != job_id
+            ]
+
+    return duplicate_ids_by_job
 
 
 def is_job_source_allowed(job_source, allowed_sources):
@@ -334,6 +398,8 @@ def get_candidate_job_matches(
         .all()
     )
 
+    duplicate_ids_by_job = find_possible_duplicate_groups(jobs)
+
     matched_jobs = []
 
     quality_counts = {
@@ -351,7 +417,6 @@ def get_candidate_job_matches(
         quality_counts[quality_status] += 1
 
         match_result = calculate_job_match(candidate, job)
-
 
         source_allowed = is_job_source_allowed(
             job.source,
@@ -383,6 +448,17 @@ def get_candidate_job_matches(
             rejection_reasons.append(
                 "Candidate does not meet the job experience requirement."
             )
+
+        duplicate_job_ids = duplicate_ids_by_job.get(job.id, [])
+        possible_duplicate = bool(duplicate_job_ids)
+
+        if possible_duplicate:
+            warnings.append(
+                "Possible duplicate listing. Compare the original posting "
+                f"with job ID(s): {', '.join(map(str, duplicate_job_ids))}. "
+                "This listing has not been removed or merged."
+            )
+
         application_eligible = (
             quality_result["is_eligible_for_application"]
             and source_allowed
@@ -419,6 +495,9 @@ def get_candidate_job_matches(
 
             "rejection_reasons": rejection_reasons,
             "warnings": warnings,
+
+            "possible_duplicate": possible_duplicate,
+            "duplicate_job_ids": duplicate_job_ids,
         })
 
     matched_jobs.sort(

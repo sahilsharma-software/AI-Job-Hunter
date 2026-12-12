@@ -16,7 +16,7 @@ st.set_page_config(
 )
 
 
-# SESSION STATE
+# SESSION INITIALIZATION
 
 if "token" not in st.session_state:
     st.session_state.token = None
@@ -28,12 +28,10 @@ if "user" not in st.session_state:
 # APPLICATION HEADER
 
 st.title("🎯 AI Job Hunter")
-st.caption(
-    "Your AI-powered job discovery and application assistant"
-)
+st.caption("Your AI-powered job discovery and application assistant")
 
 
-# AUTHENTICATED USER
+# LOGGED-IN USER
 
 if st.session_state.token:
 
@@ -54,11 +52,28 @@ if st.session_state.token:
         )
 
     except APIError as exc:
-        st.session_state.token = None
-        st.session_state.user = None
 
-        st.error(f"Session validation failed: {exc}")
-        st.rerun()
+        # Invalid or expired token
+        if exc.status_code == 401:
+            st.session_state.token = None
+            st.session_state.user = None
+
+            st.warning(
+                "Your session has expired. Please log in again."
+            )
+            st.rerun()
+
+        # User is authenticated but lacks permission
+        elif exc.status_code == 403:
+            st.error(
+                "You do not have permission to access this resource."
+            )
+
+        # Server error or connection problem
+        else:
+            st.error(
+                f"Unable to validate your session: {exc}"
+            )
 
 
 # LOGIN AND REGISTRATION
@@ -92,12 +107,16 @@ else:
         if submitted:
 
             if not email or not password:
-                st.error("Please enter email and password.")
+                st.error(
+                    "Please enter email and password."
+                )
 
             else:
-
                 try:
-                    result = login(email, password)
+                    result = login(
+                        email,
+                        password,
+                    )
 
                     st.session_state.token = result["access_token"]
 
@@ -115,7 +134,9 @@ else:
 
         with st.form("register_form"):
 
-            new_email = st.text_input("Email Address")
+            new_email = st.text_input(
+                "Email Address"
+            )
 
             new_password = st.text_input(
                 "Password",
@@ -135,10 +156,14 @@ else:
         if submitted:
 
             if not new_email or not new_password:
-                st.error("Please fill in all required fields.")
+                st.error(
+                    "Please fill in all required fields."
+                )
 
             elif new_password != confirm_password:
-                st.error("Passwords do not match.")
+                st.error(
+                    "Passwords do not match."
+                )
 
             elif len(new_password) < 8:
                 st.error(
@@ -146,13 +171,14 @@ else:
                 )
 
             else:
-
                 try:
-                    register(new_email, new_password)
+                    register(
+                        new_email,
+                        new_password,
+                    )
 
                     st.success(
-                        "Account created successfully! "
-                        "Please log in."
+                        "Account created successfully! Please log in."
                     )
 
                 except APIError as exc:

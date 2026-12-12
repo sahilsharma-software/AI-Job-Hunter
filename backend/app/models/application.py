@@ -24,7 +24,11 @@ class Application(Base):
         ),
     )
 
-    id = Column(Integer, primary_key=True, index=True)
+    id = Column(
+        Integer,
+        primary_key=True,
+        index=True,
+    )
 
     candidate_id = Column(
         Integer,
@@ -47,11 +51,29 @@ class Application(Base):
         server_default="SAVED",
     )
 
-    resume_type = Column(String(50), nullable=True)
+    # Legacy field retained for backward compatibility.
+    resume_type = Column(
+        String(50),
+        nullable=True,
+    )
 
-    external_application_id = Column(String(300), nullable=True)
+    # Exact immutable resume version selected for this application.
+    resume_version_id = Column(
+        Integer,
+        ForeignKey("resume_versions.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
 
-    applied_at = Column(DateTime(timezone=True), nullable=True)
+    external_application_id = Column(
+        String(300),
+        nullable=True,
+    )
+
+    applied_at = Column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
 
     approval_status = Column(
         String(20),
@@ -60,9 +82,15 @@ class Application(Base):
         server_default="NOT_REQUESTED",
     )
 
-    approved_at = Column(DateTime(timezone=True), nullable=True)
+    approved_at = Column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
 
-    notes = Column(String(2000), nullable=True)
+    notes = Column(
+        String(2000),
+        nullable=True,
+    )
 
     created_at = Column(
         DateTime(timezone=True),
@@ -79,6 +107,8 @@ class Application(Base):
 
     candidate = relationship("Candidate")
     job = relationship("Job")
+
+    resume_version = relationship("ResumeVersion")
 
     status_history = relationship(
         "ApplicationStatusHistory",
