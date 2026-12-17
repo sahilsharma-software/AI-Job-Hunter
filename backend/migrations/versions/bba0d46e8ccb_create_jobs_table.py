@@ -33,9 +33,9 @@ def upgrade() -> None:
     sa.Column('min_experience', sa.Integer(), nullable=True),
     sa.Column('max_experience', sa.Integer(), nullable=True),
     sa.Column('employment_type', sa.String(length=100), nullable=True),
-    sa.Column('is_remote', sa.Boolean(), nullable=True),
+    sa.Column('is_remote', sa.Boolean(), nullable=False),
     sa.Column('is_active', sa.Boolean(), nullable=False),
-    sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=True),
+    sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
     sa.PrimaryKeyConstraint('id'),
     sa.UniqueConstraint('job_url'),
     sa.UniqueConstraint('source', 'source_job_id', name='uq_job_source_external_id')
